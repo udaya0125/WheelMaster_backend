@@ -13,7 +13,7 @@ return new class extends Migration
     {
         Schema::create('vouchers', function (Blueprint $table) {
             $table->id();
-            $table->foreignId('payment_intent_id')->nullable()->constrained()->nullOnDelete();
+            $table->foreignId('payment_intent_id')->nullable()->unique()->constrained()->nullOnDelete();
             $table->foreignId('price_id')->nullable()->constrained()->nullOnDelete();
             $table->string('buyer_name');
             $table->string('buyer_email');

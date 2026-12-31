@@ -1957,6 +1957,7 @@
 
 
 import React, { useState, useEffect, useRef } from "react";
+import { useBookingVoucher } from "./useBookingVoucher";
 import {
     ChevronDown,
     MapPin,
@@ -2302,16 +2303,13 @@ const TestCalendarIntegrationMobile = ({ price }) => {
     const [formErrors, setFormErrors] = useState({});
     const [submitting, setSubmitting] = useState(false);
 
-    // ─── Gift voucher redemption ─────────────────────────────────────────
-    const [voucherCode, setVoucherCode] = useState("");
-    const [voucherStatus, setVoucherStatus] = useState(null); // null | 'checking' | 'valid' | 'invalid'
-    const [voucherMessage, setVoucherMessage] = useState("");
-    const [voucherApplied, setVoucherApplied] = useState(null); // { code } when valid & matching
-
     // ── Derived: meetpoint lock ─────────────────────────────────────────────
     const isMeetpoint = bookingForm.address === MEETPOINT_AREA;
 
     // ── Saved profile info — only surfaced for the "User Checkout" flow ─────
+    const { voucherCode, setVoucherCode, voucherStatus, voucherMessage, voucherApplied,
+        applyVoucher, removeVoucher, handleVoucherError } = useBookingVoucher(price?.id);
+
     const isUserCheckout = checkoutMode === "user";
     const savedUser = auth?.user || null;
     const savedProfile = savedUser?.profile || null;
@@ -2827,45 +2825,11 @@ const TestCalendarIntegrationMobile = ({ price }) => {
 
     // ── Voucher apply handler ────────────────────────────────────────────────
 
-    const applyVoucher = async () => {
-        if (!voucherCode.trim() || !price?.id) return;
-
-        setVoucherStatus("checking");
-        setVoucherMessage("");
-        setVoucherApplied(null);
-
-        try {
-            const res = await axios.post(route("vouchers.validate"), {
-                code: voucherCode.trim(),
-                price_id: price.id,
-            });
-
-            setVoucherStatus("valid");
-            setVoucherMessage(
-                "Voucher applied — this booking will be confirmed without payment.",
-            );
-            setVoucherApplied({ code: voucherCode.trim() });
-        } catch (err) {
-            setVoucherStatus("invalid");
-            setVoucherMessage(
-                err.response?.data?.message ||
-                    "Invalid or non-matching voucher code.",
-            );
-            setVoucherApplied(null);
-        }
-    };
-
-    const removeVoucher = () => {
-        setVoucherCode("");
-        setVoucherStatus(null);
-        setVoucherMessage("");
-        setVoucherApplied(null);
-    };
-
     // ── Submit ──────────────────────────────────────────────────────────────
 
     const handleBookingSubmit = async (e) => {
         e.preventDefault();
+        if (voucherStatus === "checking") return;
 
         if (!isAvailable || !bookingDetails) {
             toast.error("Please check availability first");
@@ -3007,6 +2971,11 @@ const TestCalendarIntegrationMobile = ({ price }) => {
             }
         } catch (error) {
             toast.dismiss(submittingToast);
+            const voucherError = handleVoucherError(error);
+            if (voucherError) {
+                toast.error(voucherError);
+                return;
+            }
             if (error.response?.data?.errors) {
                 setFormErrors(error.response.data.errors);
                 toast.error("Please fix the errors in the form.");
@@ -3610,7 +3579,7 @@ const TestCalendarIntegrationMobile = ({ price }) => {
                                     name="pickup_location"
                                     label={
                                         <>
-                                            Pickup Location <span className="text-red-500">*</span>
+                                           Full Pickup Location <span className="text-red-500">*</span>
                                         </>
                                     }
                                     value={bookingForm.pickup_location}
@@ -3638,7 +3607,7 @@ const TestCalendarIntegrationMobile = ({ price }) => {
                                     name="dropoff_location"
                                     label={
                                         <>
-                                            Dropoff Location <span className="text-red-500">*</span>
+                                            Full Dropoff Location <span className="text-red-500">*</span>
                                         </>
                                     }
                                     value={bookingForm.dropoff_location}

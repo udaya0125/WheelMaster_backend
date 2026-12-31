@@ -1290,7 +1290,7 @@ const UserReservation = () => {
     };
 
     const getPaymentStatusClasses = (status) => {
-        if (status === "paid") {
+        if (status === "paid" || status === "redeemed") {
             return "bg-green-100 text-green-700";
         }
 
@@ -1693,7 +1693,32 @@ const UserReservation = () => {
                                     )}
                                 </div>
 
-                                {viewingReservation.payment_summary ? (
+                                {viewingReservation.payment_summary?.source === "Gift voucher" ? (
+                                    <div className="grid grid-cols-1 md:grid-cols-2 gap-x-6 gap-y-3">
+                                        <div>
+                                            <span className="text-sm text-gray-500">Payment method</span>
+                                            <p className="text-gray-900">Gift voucher</p>
+                                        </div>
+                                        <div>
+                                            <span className="text-sm text-gray-500">Payment reference</span>
+                                            <p className="text-gray-900 font-mono break-all">
+                                                {viewingReservation.payment_summary.voucher_code}
+                                            </p>
+                                        </div>
+                                        <div>
+                                            <span className="text-sm text-gray-500">Amount covered</span>
+                                            <p className="text-gray-900 font-medium">
+                                                {formatPaymentAmount(viewingReservation.payment_summary)}
+                                            </p>
+                                        </div>
+                                        <div>
+                                            <span className="text-sm text-gray-500">Redeemed at</span>
+                                            <p className="text-gray-900">
+                                                {formatDateTime(viewingReservation.payment_summary.redeemed_at)}
+                                            </p>
+                                        </div>
+                                    </div>
+                                ) : viewingReservation.payment_summary ? (
                                     <div className="grid grid-cols-1 md:grid-cols-2 gap-x-6 gap-y-3">
                                         <div>
                                             <span className="text-sm text-gray-500">

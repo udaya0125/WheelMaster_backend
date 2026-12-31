@@ -130,6 +130,25 @@ class ReservationCalendarInviteTest extends TestCase
         $this->assertStringContainsString('will contact you directly', $html);
     }
 
+    public function test_voucher_booking_emails_show_confirmation_without_requesting_approval(): void
+    {
+        $reservation = $this->reservation();
+        $reservation->fill(['status' => 'Accepted', 'voucher_id' => 1]);
+
+        foreach ([false, true] as $isAdmin) {
+            $single = (new ReservationCreated($reservation, $isAdmin))->render();
+            $cart = (new CartReservationsCreated(collect([$reservation]), $isAdmin))->render();
+
+            $this->assertStringContainsString('<span class="status-badge">Confirmed</span>', $single);
+            $this->assertStringNotContainsString('awaiting your review', $single);
+            $this->assertStringNotContainsString('update the reservation status', $single);
+            $this->assertStringContainsString('<h1>Booking Confirmation</h1>', $cart);
+            $this->assertStringContainsString('<span class="badge">Confirmed</span>', $cart);
+            $this->assertStringContainsString('Amount due:', $cart);
+            $this->assertStringNotContainsString('Please review these reservations', $cart);
+        }
+    }
+
     private function reservation(int $id = 123, string $startTime = '09:00:00', string $endTime = '10:00:00'): UserReservation
     {
         $reservation = new UserReservation([

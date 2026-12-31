@@ -13,7 +13,7 @@ class PriceController extends Controller
      */
     public function index()
     {
-        $prices = Price::all();
+        $prices = Price::all()->each->append('homepage_booking_action');
 
         return response()->json([
             'success' => true,

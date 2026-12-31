@@ -294,7 +294,7 @@ class OnlinePayCheckoutTest extends TestCase
             'status' => 'Pending',
         ]);
 
-        $response = $this->actingAs(User::factory()->create())
+        $response = $this->actingAs(User::factory()->create(['role' => 'admin']))
             ->getJson(route('ouruserreservations.index'));
 
         $response

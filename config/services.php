@@ -41,6 +41,7 @@ return [
 
     'onlinepay' => [
         'payment_mode' => env('BOOKING_PAYMENT_MODE', 'manual'),
+        'voucher_purchase_enabled' => (bool) env('VOUCHER_PURCHASE_ENABLED', false),
         'base_url' => env('ONLINEPAY_BASE_URL', 'https://au.gsc.verifone.cloud'),
         'user_id' => env('ONLINEPAY_USER_ID'),
         'api_key' => env('ONLINEPAY_API_KEY'),

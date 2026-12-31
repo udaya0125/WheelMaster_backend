@@ -21,14 +21,20 @@
 <body>
     @php
         $firstReservation = $reservations->first();
+        $confirmedByVoucher = $reservations->isNotEmpty() && $reservations->every(fn ($reservation) => $reservation->isConfirmedVoucherBooking());
     @endphp
 
     <div class="header">
-        <h1>{{ $isAdmin ? 'New Cart Booking Received' : 'Booking Request Received' }}</h1>
+        <h1>{{ $confirmedByVoucher ? 'Booking Confirmation' : ($isAdmin ? 'New Cart Booking Received' : 'Booking Request Received') }}</h1>
     </div>
 
     <div class="content">
-        @if($isAdmin)
+        @if($confirmedByVoucher)
+            @unless($isAdmin)
+                <p>Dear {{ $firstReservation->user_name }},</p>
+            @endunless
+            <p>{{ $isAdmin ? 'The bookings below were confirmed with a gift voucher.' : 'Your bookings are confirmed. Your gift voucher covered the full amount.' }}</p>
+        @elseif($isAdmin)
             <p>A customer submitted {{ $reservations->count() }} lessons in one checkout.</p>
         @else
             <p>Dear {{ $firstReservation->user_name }},</p>
@@ -55,17 +61,17 @@
                 <div class="row"><span class="label">Package:</span><span class="value">{{ $reservation->package_type }}</span></div>
                 <div class="row"><span class="label">Date:</span><span class="value">{{ \Carbon\Carbon::parse($reservation->reservation_date)->format('F d, Y') }}</span></div>
                 <div class="row"><span class="label">Time:</span><span class="value">{{ \Carbon\Carbon::parse($reservation->start_time)->format('g:i A') }} - {{ \Carbon\Carbon::parse($reservation->end_time)->format('g:i A') }}</span></div>
-                <div class="row"><span class="label">Status:</span><span class="value"><span class="badge">{{ $reservation->status }}</span></span></div>
+                <div class="row"><span class="label">Status:</span><span class="value"><span class="badge">{{ $reservation->isConfirmedVoucherBooking() ? 'Confirmed' : $reservation->status }}</span></span></div>
             </div>
         @endforeach
 
         <div class="box">
             <div class="row"><span class="label">Total lessons:</span><span class="value">{{ $reservations->count() }}</span></div>
-            <div class="row"><span class="label">Total amount:</span><span class="value">${{ number_format($totalAmount, 2) }}</span></div>
+            <div class="row"><span class="label">{{ $confirmedByVoucher ? 'Amount due:' : 'Total amount:' }}</span><span class="value">${{ number_format($totalAmount, 2) }}</span></div>
         </div>
 
         @if($isAdmin)
-            <p>Please review these reservations in the admin panel.</p>
+            <p>{{ $confirmedByVoucher ? 'You can view the reservations and voucher payment details in the admin panel.' : 'Please review these reservations in the admin panel.' }}</p>
         @else
             <div class="notice-box">
                 <h3 style="margin-top: 0; color: #3730a3;">Important Information</h3>

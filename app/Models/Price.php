@@ -36,6 +36,12 @@ class Price extends Model
         'description', 'price', 'features', 'duration', 'discount', 'category', 'slug',
     ];
 
+    protected $casts = [
+        'gift_voucher_enabled' => 'boolean',
+    ];
+
+    protected $hidden = ['gift_voucher_enabled'];
+
     // One price package can be used in many reservations
     public function reservations()
     {
@@ -76,6 +82,20 @@ class Price extends Model
     public function isLessonBundle(): bool
     {
         return $this->getLessonBundleHours() !== null;
+    }
+
+    public function getHomepageBookingActionAttribute(): string
+    {
+        $category = strtolower($this->category ?? '');
+        $isPhoneOnlyBundle = str_contains($category, 'package bundles') && ! $this->isLessonBundle();
+        $isPhoneOnlyTest = $category === 'test packages'
+            && stripos($this->duration ?? '', 'test only') !== false;
+
+        if ($isPhoneOnlyBundle || $isPhoneOnlyTest) {
+            return 'call';
+        }
+
+        return stripos($this->description ?? '', 'log book package') !== false ? 'learn_more' : 'book';
     }
 
     public function isFiveHourLessonBundle(): bool

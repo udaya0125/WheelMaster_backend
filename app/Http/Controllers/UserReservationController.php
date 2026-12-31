@@ -8,6 +8,7 @@ use App\Mail\ReservationTimeUpdated;
 use App\Models\BlockReservation;
 use App\Models\TimeSlot;
 use App\Models\UserReservation;
+use App\Models\Voucher;
 use Carbon\Carbon;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -182,11 +183,22 @@ class UserReservationController extends Controller
     // ---------------------------------------
     public function index()
     {
-        $reservations = UserReservation::with('price')->get();
+        $reservations = UserReservation::with(['price', 'voucher:id,code'])->get();
         $paymentSummaries = $this->paymentSummariesForReservations($reservations->pluck('id')->all());
         $data = $reservations->map(function (UserReservation $reservation) use ($paymentSummaries) {
             $reservationData = $reservation->toArray();
-            $reservationData['payment_summary'] = $paymentSummaries[$reservation->id] ?? null;
+            unset($reservationData['voucher']);
+            $reservationData['payment_summary'] = $paymentSummaries[$reservation->id] ?? (
+                $reservation->voucher ? [
+                    'source' => 'Gift voucher',
+                    'status' => 'redeemed',
+                    'voucher_code' => $reservation->voucher->code,
+                    'amount_cents' => Voucher::toCents($reservation->discount_amount),
+                    'currency' => 'AUD',
+                    // A reusable voucher's own redemption timestamp can change on a later booking.
+                    'redeemed_at' => $reservation->created_at?->toISOString(),
+                ] : null
+            );
 
             return $reservationData;
         })->values();
@@ -760,7 +772,7 @@ class UserReservationController extends Controller
         }
 
         try {
-            Mail::to(config('services.onlinepay.admin_email', 'Wheelmasterdriving@gmail.com'))
+            Mail::to(config('services.onlinepay.admin_email', 'wheelmaster@outlook.com.au'))
                 ->send(new ReservationStatusUpdated($reservation, true));
         } catch (\Exception $e) {
             Log::error('Failed to send admin status update email: '.$e->getMessage());
@@ -782,7 +794,7 @@ class UserReservationController extends Controller
         }
 
         try {
-            Mail::to(config('services.onlinepay.admin_email', 'Wheelmasterdriving@gmail.com'))
+            Mail::to(config('services.onlinepay.admin_email', 'wheelmaster@outlook.com.au'))
                 ->send(new ReservationTimeUpdated($reservation, $oldSchedule, true));
         } catch (\Exception $e) {
             Log::error('Failed to send admin reservation time update email', [

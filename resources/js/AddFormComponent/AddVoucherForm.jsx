@@ -194,6 +194,9 @@
 import axios from "axios";
 import React, { useState } from "react";
 import Select from "react-select";
+import { formatDuration } from "@/lib/formatDuration";
+import { FormModal, money } from "@/Pages/VoucherPopup";
+import GiftVoucherPreview from "@/Pages/Vouchers/GiftVoucherPreview";
 import {
     FiRefreshCw,
     FiPackage,
@@ -204,12 +207,13 @@ import {
     FiMessageSquare,
 } from "react-icons/fi";
 
-const AddVoucherForm = ({ onClose, setReloadTrigger, packageOptions = [] }) => {
+const AddVoucherForm = ({ onClose, onCreated, packageOptions, packagesLoading }) => {
     const [form, setForm] = useState({
         price_id: "",
         code: "",
         buyer_name: "",
         buyer_email: "",
+        recipient_name: "",
         recipient_email: "",
         message: "",
     });
@@ -217,10 +221,16 @@ const AddVoucherForm = ({ onClose, setReloadTrigger, packageOptions = [] }) => {
     const [errors, setErrors] = useState({});
     const [generatingCode, setGeneratingCode] = useState(false);
 
-    const packageSelectOptions = packageOptions.map((item) => ({
-        value: item.id,
-        label: `${item.description} — $${Number(item.price).toFixed(2)}`,
-    }));
+    const packageSelectOptions = packageOptions.map((item) => {
+        const duration = formatDuration(item.duration_minutes);
+
+        return {
+            value: item.id,
+            label: [item.description, money(item.price), duration].filter(Boolean).join(" · "),
+            title: item.description,
+            duration,
+        };
+    });
 
     const selectedPackage =
         packageSelectOptions.find(
@@ -298,6 +308,7 @@ const AddVoucherForm = ({ onClose, setReloadTrigger, packageOptions = [] }) => {
 
     const handleSubmit = async (event) => {
         event.preventDefault();
+        if (submitting || generatingCode || packagesLoading) return;
 
         const validationErrors = validateForm();
         if (Object.keys(validationErrors).length > 0) {
@@ -308,9 +319,8 @@ const AddVoucherForm = ({ onClose, setReloadTrigger, packageOptions = [] }) => {
         setSubmitting(true);
         setErrors({});
         try {
-            await axios.post(route("ourvoucher.store"), form);
-            setReloadTrigger((previous) => !previous);
-            onClose();
+            const { data } = await axios.post(route("ourvoucher.store"), form);
+            onCreated(data.voucher);
         } catch (error) {
             setErrors(
                 error.response?.data?.errors || {
@@ -375,9 +385,9 @@ const AddVoucherForm = ({ onClose, setReloadTrigger, packageOptions = [] }) => {
         }),
         menu: (base) => ({
             ...base,
-            zIndex: 20,
             fontSize: "0.875rem",
         }),
+        menuPortal: (base) => ({ ...base, zIndex: 60 }),
         option: (base, state) => ({
             ...base,
             backgroundColor: state.isSelected
@@ -395,13 +405,21 @@ const AddVoucherForm = ({ onClose, setReloadTrigger, packageOptions = [] }) => {
     const errorClass = "text-red-500 text-xs mt-1.5";
 
     return (
-        <div className="relative">
-            <form onSubmit={handleSubmit} className="pt-1" noValidate>
-                <div className="space-y-4">
-                    <p className="text-xs font-semibold uppercase tracking-wide text-gray-500">
-                        Voucher Details
-                    </p>
-
+        <FormModal title="Add Voucher" onClose={onClose} closeDisabled={submitting} maxWidth="max-w-6xl">
+            <form onSubmit={handleSubmit} className="grid items-start gap-6 lg:grid-cols-2" noValidate>
+                <aside aria-label="Live voucher preview" className="min-w-0 lg:sticky lg:top-0">
+                    <h3 className="mb-2 text-sm font-semibold text-gray-700">Live preview</h3>
+                    <GiftVoucherPreview
+                        title={selectedPackage?.title}
+                        duration={selectedPackage?.duration}
+                        recipient={form.recipient_name}
+                        sender={form.buyer_name}
+                        message={form.message}
+                        code={form.code || "Code pending"}
+                        expiry="Assigned on save"
+                    />
+                </aside>
+                <div className="min-w-0 space-y-4">
                     {errors.general && (
                         <p className="rounded-lg bg-red-50 border border-red-200 p-3 text-sm text-red-700">
                             {errors.general}
@@ -423,9 +441,14 @@ const AddVoucherForm = ({ onClose, setReloadTrigger, packageOptions = [] }) => {
                                 options={packageSelectOptions}
                                 value={selectedPackage}
                                 onChange={handlePackageChange}
-                                isDisabled={submitting}
+                                isDisabled={submitting || packagesLoading}
+                                isLoading={packagesLoading}
                                 isClearable
-                                placeholder="Select package"
+                                placeholder={packagesLoading ? "Loading packages…" : "Select package"}
+                                noOptionsMessage={({ inputValue }) => inputValue ? "No matching packages" : "No packages available"}
+                                menuPortalTarget={typeof document === "undefined" ? undefined : document.body}
+                                menuPosition="fixed"
+                                menuPlacement="auto"
                                 styles={getSelectStyles(
                                     !!getErrorMessage("price_id"),
                                 )}
@@ -537,31 +560,55 @@ const AddVoucherForm = ({ onClose, setReloadTrigger, packageOptions = [] }) => {
                         </div>
                     </div>
 
-                    <div>
-                        <label
-                            htmlFor="recipient_email"
-                            className={labelClass}
-                        >
-                            Recipient Email
-                        </label>
-                        <div className="relative">
-                            <FiSend className={iconClass} size={16} />
-                            <input
-                                type="email"
-                                id="recipient_email"
-                                name="recipient_email"
-                                value={form.recipient_email}
-                                onChange={change}
-                                className={fieldBaseClass("recipient_email")}
-                                placeholder="Optional"
-                                disabled={submitting}
-                            />
+                    <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                        <div>
+                            <label htmlFor="recipient_name" className={labelClass}>
+                                Recipient Name
+                            </label>
+                            <div className="relative">
+                                <FiUser className={iconClass} size={16} />
+                                <input
+                                    type="text"
+                                    id="recipient_name"
+                                    name="recipient_name"
+                                    value={form.recipient_name}
+                                    onChange={change}
+                                    className={fieldBaseClass("recipient_name")}
+                                    placeholder="Optional"
+                                    maxLength={100}
+                                    disabled={submitting}
+                                />
+                            </div>
+                            {getErrorMessage("recipient_name") && (
+                                <p className={errorClass}>{getErrorMessage("recipient_name")}</p>
+                            )}
                         </div>
-                        {getErrorMessage("recipient_email") && (
-                            <p className={errorClass}>
-                                {getErrorMessage("recipient_email")}
-                            </p>
-                        )}
+                        <div>
+                            <label
+                                htmlFor="recipient_email"
+                                className={labelClass}
+                            >
+                                Recipient Email
+                            </label>
+                            <div className="relative">
+                                <FiSend className={iconClass} size={16} />
+                                <input
+                                    type="email"
+                                    id="recipient_email"
+                                    name="recipient_email"
+                                    value={form.recipient_email}
+                                    onChange={change}
+                                    className={fieldBaseClass("recipient_email")}
+                                    placeholder="Optional"
+                                    disabled={submitting}
+                                />
+                            </div>
+                            {getErrorMessage("recipient_email") && (
+                                <p className={errorClass}>
+                                    {getErrorMessage("recipient_email")}
+                                </p>
+                            )}
+                        </div>
                     </div>
 
                     <div>
@@ -590,53 +637,53 @@ const AddVoucherForm = ({ onClose, setReloadTrigger, packageOptions = [] }) => {
                             </p>
                         )}
                     </div>
-                </div>
 
-                <div className="flex space-x-3 pt-6 mt-1">
-                    <button
-                        type="button"
-                        onClick={onClose}
-                        disabled={submitting}
-                        className="flex-1 bg-white text-gray-700 py-2.5 px-4 rounded-lg border border-gray-300 hover:bg-gray-50 transition-colors font-medium text-sm disabled:opacity-50"
-                    >
-                        Cancel
-                    </button>
-                    <button
-                        type="submit"
-                        disabled={submitting}
-                        className="flex-1 bg-indigo-600 text-white py-2.5 px-4 rounded-lg hover:bg-indigo-700 transition-colors font-medium text-sm disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center shadow-sm"
-                    >
-                        {submitting ? (
-                            <>
-                                <svg
-                                    className="animate-spin -ml-1 mr-2 h-4 w-4 text-white"
-                                    xmlns="http://www.w3.org/2000/svg"
-                                    fill="none"
-                                    viewBox="0 0 24 24"
-                                >
-                                    <circle
-                                        className="opacity-25"
-                                        cx="12"
-                                        cy="12"
-                                        r="10"
-                                        stroke="currentColor"
-                                        strokeWidth="4"
-                                    ></circle>
-                                    <path
-                                        className="opacity-75"
-                                        fill="currentColor"
-                                        d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"
-                                    ></path>
-                                </svg>
-                                Adding...
-                            </>
-                        ) : (
-                            "Add Voucher"
-                        )}
-                    </button>
+                    <div className="flex space-x-3 pt-2">
+                        <button
+                            type="button"
+                            onClick={onClose}
+                            disabled={submitting}
+                            className="flex-1 bg-white text-gray-700 py-2.5 px-4 rounded-lg border border-gray-300 hover:bg-gray-50 transition-colors font-medium text-sm disabled:opacity-50"
+                        >
+                            Cancel
+                        </button>
+                        <button
+                            type="submit"
+                            disabled={submitting || generatingCode || packagesLoading}
+                            className="flex-1 bg-indigo-600 text-white py-2.5 px-4 rounded-lg hover:bg-indigo-700 transition-colors font-medium text-sm disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center shadow-sm"
+                        >
+                            {submitting ? (
+                                <>
+                                    <svg
+                                        className="animate-spin -ml-1 mr-2 h-4 w-4 text-white"
+                                        xmlns="http://www.w3.org/2000/svg"
+                                        fill="none"
+                                        viewBox="0 0 24 24"
+                                    >
+                                        <circle
+                                            className="opacity-25"
+                                            cx="12"
+                                            cy="12"
+                                            r="10"
+                                            stroke="currentColor"
+                                            strokeWidth="4"
+                                        ></circle>
+                                        <path
+                                            className="opacity-75"
+                                            fill="currentColor"
+                                            d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"
+                                        ></path>
+                                    </svg>
+                                    Saving…
+                                </>
+                            ) : (
+                                "Save Voucher"
+                            )}
+                        </button>
+                    </div>
                 </div>
             </form>
-        </div>
+        </FormModal>
     );
 };
 

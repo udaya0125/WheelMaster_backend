@@ -32,7 +32,7 @@ class TestPackageController extends Controller
 
         $date = $request->date;
         $testTime = Carbon::parse($request->test_time);
-        $durationMinutes = $request->duration_minutes;
+        $durationMinutes = (int) $request->duration_minutes;
         $priceId = $request->price_id;
 
         // Calculate start and end times
@@ -172,8 +172,8 @@ class TestPackageController extends Controller
         ]);
 
         $date = $request->date;
-        $priceId = $request->price_id;
-        $durationMinutes = $request->duration_minutes;
+        $priceId = (int) $request->price_id;
+        $durationMinutes = (int) $request->duration_minutes;
 
         $workingHoursStart = Carbon::createFromTime(7, 0, 0);
         $workingHoursEnd = Carbon::createFromTime(18, 0, 0);
@@ -232,6 +232,7 @@ class TestPackageController extends Controller
             'pickup_location' => 'nullable|string', // Added missing field
             'dropoff_location' => 'nullable|string', // Added missing field
             'comment' => 'nullable|string', // Added comment field
+            'voucher_code' => 'nullable|string|max:255',
         ]);
 
         // Get test type from price table or use default
@@ -240,7 +241,7 @@ class TestPackageController extends Controller
 
         // Calculate start and end times based on test time
         $testTime = Carbon::parse($request->test_time);
-        $durationMinutes = $request->duration_minutes;
+    $durationMinutes = (int) $request->duration_minutes;
         $date = Carbon::parse($request->reservation_date)->format('Y-m-d');
 
         $startTime = $testTime->copy()->subHour();
@@ -269,28 +270,13 @@ try {
         // ─── Voucher validation ───
         $voucher = null;
 
+        $totalCents = 0;
         if ($request->filled('voucher_code')) {
-            $voucher = Voucher::where('code', $request->voucher_code)
-                ->lockForUpdate()
-                ->first();
-
-            if (! $voucher || ! $voucher->isValid()) {
-                throw new BookingConflictException('Invalid or expired voucher code.', [
-                    'voucher_code' => ['Invalid or expired voucher code.'],
-                ], 422);
+            if (! $price->isTestPackage() || $price->isCartBookableLessonPackage()) {
+                throw Voucher::bookingError('Use the lesson booking page for this voucher.');
             }
-
-            if ($voucher->price_id && (int) $voucher->price_id !== (int) $request->price_id) {
-                throw new BookingConflictException("This voucher can't be used for this package.", [
-                    'voucher_code' => ["This voucher can't be used for this package."],
-                ], 422);
-            }
-
-            if ($voucher->balance < $price->price) {
-                throw new BookingConflictException("This voucher's balance doesn't cover this package.", [
-                    'voucher_code' => ["This voucher's balance doesn't cover this package."],
-                ], 422);
-            }
+            $totalCents = Voucher::toCents($price->price);
+            $voucher = Voucher::forBooking($request->voucher_code, $price, $totalCents, lock: true);
         }
 
         $holdToken = $slotHoldService->acquire($date, $startTime, $endTime);
@@ -310,7 +296,7 @@ try {
             'price_id' => $request->price_id,
             'package_type' => 'Test Package: '.$testType,
             'test_type' => $testType,
-            'status' => 'Pending',
+            'status' => $voucher ? 'Accepted' : 'Pending',
             'notes' => json_encode([
                 'test_type' => $testType,
                 'actual_test_time' => $request->test_time,
@@ -322,10 +308,11 @@ try {
                 'price_id' => $request->price_id,
             ]),
             'comment' => $request->comment,
+            ...($voucher ? ['voucher_id' => $voucher->id, 'discount_amount' => $totalCents / 100] : []),
         ]);
 
         if ($voucher) {
-            $voucher->redeem($price->price, $request->email);
+            $voucher->redeem($totalCents, $request->email);
         }
 
         $slotHoldService->releaseToken($holdToken);
@@ -427,7 +414,7 @@ try {
 
         // Send email to admin
         try {
-            Mail::to(config('services.onlinepay.admin_email', 'Wheelmasterdriving@gmail.com'))
+            Mail::to(config('services.onlinepay.admin_email', 'wheelmaster@outlook.com.au'))
                 ->send(new ReservationCreated($reservation, true));
         } catch (\Exception $e) {
             Log::error('Failed to send admin email: '.$e->getMessage());
@@ -462,7 +449,7 @@ try {
 
         $date = $request->date;
         $testTime = Carbon::parse($request->test_time);
-        $durationMinutes = $request->duration_minutes;
+        $durationMinutes = (int) $request->duration_minutes;
         $priceIds = $request->price_ids;
 
         $results = [];

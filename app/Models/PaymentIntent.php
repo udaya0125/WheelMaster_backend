@@ -40,6 +40,11 @@ class PaymentIntent extends Model
         return 'uuid';
     }
 
+    public function isVoucherPurchase(): bool
+    {
+        return data_get($this->booking_payload, 'type') === 'voucher';
+    }
+
     public function items(): HasMany
     {
         return $this->hasMany(PaymentIntentItem::class);

@@ -6,21 +6,43 @@ use App\Mail\GiftVoucherMail;
 use App\Mail\VoucherPurchasedMail;
 use App\Models\PaymentIntent;
 use App\Models\Voucher;
+use Illuminate\Mail\Mailable;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Mail;
 
 class VoucherPaymentService
 {
-    public function finalize(PaymentIntent $intent): void
+    public function __construct(private OnlinePayClient $onlinePay) {}
+
+    public function reconcile(PaymentIntent $intent): string
     {
-        if (Voucher::where('payment_intent_id', $intent->id)->exists()) {
-            return;
+        if ($intent->status === 'paid') {
+            return 'paid';
         }
 
-        $details = data_get($intent->booking_payload, 'voucher', []);
+        $status = $this->onlinePay->voucherPaymentStatus($intent);
+        if ($status === 'paid') {
+            $this->finalize($intent);
+        } elseif ($status !== 'pending') {
+            PaymentIntent::whereKey($intent->id)
+                ->whereNotIn('status', ['paid', $status])
+                ->update(['status' => $status, 'failed_at' => now()]);
+        }
 
-        $voucher = DB::transaction(function () use ($intent, $details) {
+        return $status;
+    }
+
+    private function finalize(PaymentIntent $intent): void
+    {
+        $voucher = DB::transaction(function () use ($intent) {
+            $intent = PaymentIntent::whereKey($intent->id)->lockForUpdate()->firstOrFail();
+
+            if ($intent->status === 'paid' || Voucher::where('payment_intent_id', $intent->id)->exists()) {
+                return null;
+            }
+
+            $details = data_get($intent->booking_payload, 'voucher', []);
             $voucher = Voucher::create([
                 'payment_intent_id' => $intent->id,
                 'price_id'          => $details['price_id'] ?? null,
@@ -30,47 +52,44 @@ class VoucherPaymentService
                 'status'            => 'active',
                 'buyer_name'        => $details['buyer_name'] ?? $intent->customer_name,
                 'buyer_email'       => $details['buyer_email'] ?? $intent->customer_email,
+                'recipient_name'   => $details['recipient_name'] ?? null,
                 'recipient_email'   => $details['recipient_email'] ?? $intent->customer_email,
                 'message'           => $details['message'] ?? null,
-                'expires_at'        => now()->addYear(),
+                'expires_at'        => now()->addYearsWithOverflow(3)->endOfDay(),
             ]);
 
             $intent->update([
                 'status'  => 'paid',
                 'paid_at' => now(),
+                'failed_at' => null,
             ]);
 
             return $voucher;
-        });
+        }, 3);
 
-        $this->sendConfirmationEmails($voucher);
-
-        Log::info('Voucher created and confirmation emails sent', [
-            'voucher_id' => $voucher->id,
-            'code'       => $voucher->code,
-            'buyer'      => $voucher->buyer_email,
-            'recipient'  => $voucher->recipient_email,
-        ]);
+        if ($voucher) {
+            $this->sendConfirmationEmails($voucher);
+        }
     }
 
     private function sendConfirmationEmails(Voucher $voucher): void
     {
-        try {
-            // Always email the buyer a receipt
-            Mail::to($voucher->buyer_email)->send(new VoucherPurchasedMail($voucher));
+        $this->sendEmail($voucher, 'buyer', $voucher->buyer_email, new VoucherPurchasedMail($voucher));
 
-            // Only send a separate "you've been gifted" email if the recipient
-            // is a different person — otherwise the buyer already has the code
-            // via their own receipt above.
-            if ($voucher->recipient_email && $voucher->recipient_email !== $voucher->buyer_email) {
-                Mail::to($voucher->recipient_email)->send(new GiftVoucherMail($voucher));
-            }
+        if ($voucher->recipient_email && strcasecmp($voucher->recipient_email, $voucher->buyer_email) !== 0) {
+            $this->sendEmail($voucher, 'recipient', $voucher->recipient_email, new GiftVoucherMail($voucher));
+        }
+    }
+
+    private function sendEmail(Voucher $voucher, string $recipient, string $email, Mailable $mail): void
+    {
+        try {
+            Mail::to($email)->send($mail);
         } catch (\Throwable $e) {
-            // Don't let a mail failure undo the voucher — it's already paid for
-            // and valid. Log it so it can be resent manually if needed.
             Log::error('Voucher confirmation email failed to send.', [
                 'voucher_id' => $voucher->id,
-                'error'      => $e->getMessage(),
+                'recipient' => $recipient,
+                'exception' => $e::class,
             ]);
         }
     }

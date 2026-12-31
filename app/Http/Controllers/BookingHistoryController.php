@@ -65,6 +65,7 @@ class BookingHistoryController extends Controller
                 'test_location'    => $reservation->test_location,
                 'price'            => $reservation->price?->name,
                 'status'           => $reservation->status,
+                'paid_with_voucher' => $reservation->voucher_id !== null,
                 'comment'          => $reservation->comment,
             ];
         });

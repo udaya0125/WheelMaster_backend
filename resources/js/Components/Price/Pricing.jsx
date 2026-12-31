@@ -1949,7 +1949,7 @@ const getDashboardHref = (user) => {
 };
 
 const Pricing = () => {
-    const { auth } = usePage().props;
+    const { auth, payment } = usePage().props;
     const user = auth?.user;
     const dashboardHref = getDashboardHref(user);
 
@@ -2073,7 +2073,7 @@ const Pricing = () => {
         }
     };
 
-    const PricingCard = ({ duration, price, description, features, discount, category, slug }) => {
+    const PricingCard = ({ duration, price, description, features, discount, category, slug, bookingAction }) => {
         const isPackageBundle = category?.toLowerCase().includes("package bundles");
         const isBookableLessonBundle = isLessonBundle({
             duration,
@@ -2081,7 +2081,6 @@ const Pricing = () => {
             category,
         });
         const isLogBookPackage = description?.toLowerCase().includes("log book package");
-        const isTestOnly = category?.toLowerCase() === "test packages" && duration?.toLowerCase().includes("test only");
         const isMockTest =
             category?.toLowerCase() === "standard lessons" &&
             description?.toLowerCase().includes("mock test");
@@ -2110,7 +2109,7 @@ const Pricing = () => {
         });
 
         const renderButton = () => {
-            if ((isPackageBundle && !isBookableLessonBundle) || isTestOnly) {
+            if (bookingAction === "call") {
                 return (
                     <a
                         href="tel:+0481 488 216"
@@ -2128,7 +2127,7 @@ const Pricing = () => {
                     href={bookingRoute}
                     className="w-full py-3.5 sm:py-4 rounded-xl font-semibold transition-all duration-300 flex items-center justify-center gap-2 mt-auto text-white shadow-md hover:shadow-lg bg-blue-600 hover:bg-blue-700 text-sm sm:text-base"
                 >
-                    {isLogBookPackage ? "Learn More" : "Book Now"}
+                    {bookingAction === "learn_more" ? "Learn More" : "Book Now"}
                     <ArrowRight className="w-4 h-4 sm:w-5 sm:h-5" />
                 </Link>
             );
@@ -2201,12 +2200,14 @@ const Pricing = () => {
                 and Dashboard only shows when logged in, same as the original behavior. */}
             <div className="max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 pt-8 sm:pt-10">
                 <div className="flex flex-col sm:flex-row items-center justify-center sm:justify-end gap-3">
-                    <Link
-                        href={route("vouchers.create")}
-                        className="inline-flex items-center gap-2 bg-blue-600 hover:bg-blue-700 text-white font-semibold pl-5 pr-4 sm:pl-6 sm:pr-5 py-3 sm:py-3.5 rounded-full shadow-lg shadow-blue-900/30 hover:shadow-xl transition-all duration-300 hover:-translate-y-0.5 text-sm sm:text-base"
-                    >
-                        Gift your loved ones
-                    </Link>
+                    {payment?.voucherPurchaseEnabled && (
+                        <Link
+                            href={route("vouchers.create")}
+                            className="inline-flex items-center gap-2 bg-blue-600 hover:bg-blue-700 text-white font-semibold pl-5 pr-4 sm:pl-6 sm:pr-5 py-3 sm:py-3.5 rounded-full shadow-lg shadow-blue-900/30 hover:shadow-xl transition-all duration-300 hover:-translate-y-0.5 text-sm sm:text-base"
+                        >
+                            Gift your loved ones
+                        </Link>
+                    )}
 
                     {dashboardHref && (
                         <Link
@@ -2295,6 +2296,7 @@ const Pricing = () => {
                                     discount={priceItem.discount}
                                     category={priceItem.category}
                                     slug={priceItem.slug}
+                                    bookingAction={priceItem.homepage_booking_action}
                                 />
                             </div>
                         ))}

@@ -320,6 +320,7 @@ import Wrapper from "@/AdminWrapper/Wrapper";
 import MyTable from "@/MyTable/MyTable";
 import AddVoucherForm from "@/AddFormComponent/AddVoucherForm";
 import EditVoucherForm from "@/EditFormComponents/EditVoucherForm";
+import VoucherSalePackagesModal from "./VoucherSalePackagesModal";
 import VoucherPopup , {
     FormModal,
     formatDate,
@@ -351,6 +352,7 @@ const Voucher = () => {
     const [packageOptions, setPackageOptions] = useState([]);
     const [reloadTrigger, setReloadTrigger] = useState(false);
     const [showAddForm, setShowAddForm] = useState(false);
+    const [showPackageSettings, setShowPackageSettings] = useState(false);
     const [editingVoucher, setEditingVoucher] = useState(null);
     const [detailsVoucher, setDetailsVoucher] = useState(null);
     const [copiedCode, setCopiedCode] = useState("");
@@ -361,28 +363,42 @@ const Voucher = () => {
     const copyTimer = useRef(null);
 
     useEffect(() => {
+        const request = new AbortController();
+
         const fetchVouchers = async () => {
             try {
                 setLoading(true);
                 setError("");
-                const { data } = await axios.get(route("ourvoucher.index"));
+                const { data } = await axios.get(route("ourvoucher.index"), { signal: request.signal });
+                if (request.signal.aborted) return;
                 setVouchers(data.vouchers || []);
                 setPackageOptions(data.packageOptions || []);
             } catch (fetchError) {
+                if (request.signal.aborted) return;
                 console.error("Error fetching vouchers", fetchError);
                 setError("Failed to load vouchers.");
             } finally {
-                setLoading(false);
+                if (!request.signal.aborted) setLoading(false);
             }
         };
         fetchVouchers();
+
+        return () => request.abort();
     }, [reloadTrigger]);
 
     useEffect(() => () => clearTimeout(copyTimer.current), []);
 
     const closeAdd = useCallback(() => setShowAddForm(false), []);
+    const closePackageSettings = useCallback(() => setShowPackageSettings(false), []);
     const closeEdit = useCallback(() => setEditingVoucher(null), []);
     const closeDetails = useCallback(() => setDetailsVoucher(null), []);
+    const refreshVouchers = useCallback(() => setReloadTrigger((previous) => !previous), []);
+
+    const handleVoucherCreated = (voucher) => {
+        closeAdd();
+        setDetailsVoucher(voucher);
+        refreshVouchers();
+    };
 
     const copyCode = useCallback(async (code) => {
         try {
@@ -454,6 +470,7 @@ const Voucher = () => {
                 voucher.code,
                 voucher.buyer_name,
                 voucher.buyer_email,
+                voucher.recipient_name,
                 voucher.recipient_email,
                 voucher.price?.description,
             ].some((field) =>
@@ -508,8 +525,11 @@ const Voucher = () => {
                 Cell: ({ row: { original } }) => (
                     <div>
                         <p className="font-medium text-gray-800">
-                            {original.recipient_email || original.buyer_email}
+                            {original.recipient_name || original.recipient_email || original.buyer_email}
                         </p>
+                        {original.recipient_name && (
+                            <p className="text-xs text-gray-500">{original.recipient_email || original.buyer_email}</p>
+                        )}
                         <p className="mt-1 text-xs text-gray-500">
                             Buyer: {original.buyer_name}
                         </p>
@@ -580,17 +600,15 @@ const Voucher = () => {
 
     return (
         <Wrapper>
+            {showPackageSettings && <VoucherSalePackagesModal onClose={closePackageSettings} onChange={refreshVouchers} />}
+
             {showAddForm && (
-                <FormModal
-                    title="Add Voucher"
+                <AddVoucherForm
                     onClose={closeAdd}
-                >
-                    <AddVoucherForm
-                        onClose={closeAdd}
-                        setReloadTrigger={setReloadTrigger}
-                        packageOptions={packageOptions}
-                    />
-                </FormModal>
+                    onCreated={handleVoucherCreated}
+                    packageOptions={packageOptions}
+                    packagesLoading={loading}
+                />
             )}
 
             {editingVoucher && (
@@ -608,6 +626,7 @@ const Voucher = () => {
 
             {detailsVoucher && (
                 <VoucherPopup
+                    key={detailsVoucher.id}
                     voucher={detailsVoucher}
                     copied={copiedCode === detailsVoucher.code}
                     onCopy={copyCode}
@@ -619,12 +638,21 @@ const Voucher = () => {
             <section className="px-2 py-6 sm:px-6 lg:px-8">
                 <div className="mb-6 flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
                     <h1 className="mt-3 text-3xl font-bold text-gray-900">Gift Vouchers</h1>
-                    <button
-                        onClick={() => setShowAddForm(true)}
-                        className="inline-flex items-center justify-center gap-2 rounded-full bg-indigo-600 px-6 py-3 font-medium text-white hover:bg-indigo-700"
-                    >
-                        <FiPlus /> Add Voucher
-                    </button>
+                    <div className="flex flex-wrap gap-2">
+                        <button
+                            type="button"
+                            onClick={() => setShowPackageSettings(true)}
+                            className="inline-flex items-center justify-center rounded-full border border-indigo-200 bg-white px-5 py-3 font-medium text-indigo-700 hover:bg-indigo-50"
+                        >
+                            Voucher Package Settings
+                        </button>
+                        <button
+                            onClick={() => setShowAddForm(true)}
+                            className="inline-flex items-center justify-center gap-2 rounded-full bg-indigo-600 px-6 py-3 font-medium text-white hover:bg-indigo-700"
+                        >
+                            <FiPlus /> Add Voucher
+                        </button>
+                    </div>
                 </div>
 
                 {!loading && vouchers.length > 0 && (
@@ -635,7 +663,7 @@ const Voucher = () => {
                                 type="text"
                                 value={search}
                                 onChange={(event) => setSearch(event.target.value)}
-                                placeholder="Search by code, buyer, email or package..."
+                                placeholder="Search by code, name, email or package..."
                                 className="w-full rounded-full border border-gray-300 bg-white py-2.5 pl-10 pr-10 text-sm focus:border-transparent focus:outline-none focus:ring-2 focus:ring-indigo-500"
                             />
                             {search && (

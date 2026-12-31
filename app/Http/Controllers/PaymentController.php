@@ -70,9 +70,19 @@ class PaymentController extends Controller
         }
     }
 
-    public function paymentReturn(PaymentIntent $paymentIntent)
+    public function paymentReturn(PaymentIntent $paymentIntent, VoucherPaymentService $vouchers)
     {
         $paymentIntent->refresh();
+        if ($paymentIntent->isVoucherPurchase()) {
+            try {
+                $vouchers->reconcile($paymentIntent);
+            } catch (OnlinePayException $exception) {
+                $this->logVoucherVerificationFailure($paymentIntent, $exception);
+            }
+
+            $paymentIntent->refresh();
+        }
+
         $content = $this->returnContent($paymentIntent);
 
         return response($this->returnPage(
@@ -92,9 +102,30 @@ class PaymentController extends Controller
         return response()->json($this->returnContent($paymentIntent));
     }
 
-    public function webhook(Request $request, PaymentBookingService $bookingService)
+    public function webhook(Request $request, PaymentBookingService $bookingService, VoucherPaymentService $vouchers)
     {
         $payload = $request->json()->all() ?: $request->all();
+        $intent = $this->findIntentForWebhook($payload);
+        if ($intent?->isVoucherPurchase()) {
+            if (! $this->isSuccessfulWebhook($payload) && ! $this->isFailedWebhook($payload)) {
+                return response()->json(['success' => true, 'ignored' => true]);
+            }
+
+            try {
+                $status = $vouchers->reconcile($intent);
+            } catch (OnlinePayException $exception) {
+                $this->logVoucherVerificationFailure($intent, $exception);
+
+                return response()->json(['success' => false], $exception->statusCode());
+            }
+
+            if ($status === 'pending' && $this->isSuccessfulWebhook($payload)) {
+                return response()->json(['success' => false], 503)->header('Retry-After', '30');
+            }
+
+            return response()->json(['success' => true]);
+        }
+
         $eventId = data_get($payload, 'eventId');
         $eventType = data_get($payload, 'eventType');
         $checkoutId = data_get($payload, 'recordId') ?: data_get($payload, 'eventId');
@@ -114,8 +145,6 @@ class PaymentController extends Controller
 
             throw $exception;
         }
-
-        $intent = $this->findIntentForWebhook($payload);
 
         if (! $intent) {
             $event->update([
@@ -143,11 +172,7 @@ class PaymentController extends Controller
         }
 
         if ($this->isSuccessfulWebhook($payload)) {
-            if (data_get($intent->booking_payload, 'type') === 'voucher') {
-                app(VoucherPaymentService::class)->finalize($intent);
-            } else {
-                $bookingService->finalizeSuccessfulPayment($intent);
-            }
+            $bookingService->finalizeSuccessfulPayment($intent);
 
             $event->update([
                 'status' => 'processed',
@@ -261,7 +286,7 @@ class PaymentController extends Controller
 
     private function returnContent(PaymentIntent $paymentIntent): array
     {
-        if (data_get($paymentIntent->booking_payload, 'type') === 'voucher') {
+        if ($paymentIntent->isVoucherPurchase()) {
             $heading = match ($paymentIntent->status) {
                 'paid' => 'Voucher purchased!',
                 'failed', 'expired', 'cancelled' => 'Payment was not completed',
@@ -269,7 +294,7 @@ class PaymentController extends Controller
             };
 
             $message = match ($paymentIntent->status) {
-                'paid' => 'Your gift voucher has been emailed to the recipient.',
+                'paid' => 'Your payment is confirmed. Check the buyer and recipient inboxes for the voucher. Contact us if it does not arrive.',
                 'failed', 'expired', 'cancelled' => 'Your voucher purchase was not completed because the payment was not finished.',
                 default => 'We are waiting for payment confirmation. You can close this page once your confirmation email arrives.',
             };
@@ -301,6 +326,14 @@ class PaymentController extends Controller
             'message' => $message,
             'clear_lesson_cart' => $this->shouldClearLessonCart($paymentIntent),
         ];
+    }
+
+    private function logVoucherVerificationFailure(PaymentIntent $intent, OnlinePayException $exception): void
+    {
+        Log::warning('Gift voucher payment verification did not complete.', [
+            'payment_intent_id' => $intent->id,
+            'status' => $exception->statusCode(),
+        ]);
     }
 
     private function shouldClearLessonCart(PaymentIntent $paymentIntent): bool

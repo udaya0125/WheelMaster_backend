@@ -25,7 +25,7 @@ return new class extends Migration
     {
         Schema::table('user_reservations', function (Blueprint $table) {
             //
-            $table->dropColumn('voucher_id');
+            $table->dropConstrainedForeignId('voucher_id');
             $table->dropColumn('discount_amount');
         });
     }

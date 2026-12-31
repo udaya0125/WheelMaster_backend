@@ -2,8 +2,8 @@
 
 namespace App\Mail;
 
+use App\Models\Voucher;
 use Illuminate\Bus\Queueable;
-use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Mail\Mailable;
 use Illuminate\Mail\Mailables\Content;
 use Illuminate\Mail\Mailables\Envelope;
@@ -13,45 +13,19 @@ class VoucherPurchasedMail extends Mailable
 {
     use Queueable, SerializesModels;
 
-    /**
-     * Create a new message instance.
-     */
-       public function __construct(public Voucher $voucher) {}
+    public function __construct(public Voucher $voucher) {}
 
-    public function build()
-    {
-        return $this->subject('Your gift voucher purchase is confirmed')
-            ->view('voucher-purchased')   // <-- changed from 'emails.voucher-purchased'
-            ->with(['voucher' => $this->voucher]);
-    }
-
-    /**
-     * Get the message envelope.
-     */
     public function envelope(): Envelope
     {
-        return new Envelope(
-            subject: 'Voucher Purchased Mail',
-        );
+        return new Envelope(subject: "Your gift voucher purchase is confirmed");
     }
 
-    /**
-     * Get the message content definition.
-     */
     public function content(): Content
     {
-        return new Content(
-            view: 'view.name',
-        );
-    }
+        if ($this->voucher->recipient_email && strcasecmp($this->voucher->recipient_email, $this->voucher->buyer_email) !== 0) {
+            return new Content(view: 'voucher-purchased');
+        }
 
-    /**
-     * Get the attachments for the message.
-     *
-     * @return array<int, \Illuminate\Mail\Mailables\Attachment>
-     */
-    public function attachments(): array
-    {
-        return [];
+        return new Content(view: 'gift-voucher', with: ['purchaseConfirmation' => true]);
     }
 }

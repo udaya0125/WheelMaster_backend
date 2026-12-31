@@ -638,7 +638,7 @@ class ReservationController extends Controller
         'items.*.reservation_date' => 'required|date',
         'items.*.start_time' => 'required',
         'items.*.duration_minutes' => 'nullable|integer|in:60,120',
-        'voucher_code' => 'nullable|string',
+        'voucher_code' => 'nullable|string|max:255',
     ]);
 
     $slotHoldService = new SlotHoldService();
@@ -733,44 +733,27 @@ class ReservationController extends Controller
                 // cart where every item is the same package, e.g. a
                 // completed lesson bundle) ───
                 $voucher = null;
-                $voucherTotalAmount = null;
+                $totalAmount = $this->cartTotalAmount($preparedItems);
+                $totalCents = 0;
+                $totalMinutes = 0;
 
-                if (! empty($validated['voucher_code'])) {
+                if (isset($validated['voucher_code'])) {
                     $uniquePriceIds = collect($preparedItems)
                         ->map(fn ($item) => $item['price']->id)
                         ->unique();
 
                     if ($uniquePriceIds->count() !== 1) {
-                        throw new BookingConflictException('A gift voucher can only be used when your cart contains a single package.', [
-                            'voucher_code' => ['A gift voucher can only be used when your cart contains a single package.'],
-                        ], 422);
+                        throw Voucher::bookingError('Choose one lesson or one complete bundle to use a gift voucher.');
                     }
 
-                    $voucher = Voucher::where('code', $validated['voucher_code'])
-                        ->lockForUpdate()
-                        ->first();
-
-                    if (! $voucher || ! $voucher->isValid()) {
-                        throw new BookingConflictException('Invalid or expired voucher code.', [
-                            'voucher_code' => ['Invalid or expired voucher code.'],
-                        ], 422);
+                    $price = $preparedItems[0]['price'];
+                    $totalCents = Voucher::toCents($totalAmount);
+                    $voucher = Voucher::forBooking($validated['voucher_code'], $price, $totalCents, lock: true);
+                    if ($voucher->isUnusedPackageVoucher() && ! $price->isLessonBundle() && count($preparedItems) !== 1) {
+                        throw Voucher::bookingError('This voucher covers one lesson of the selected package.');
                     }
 
-                    $cartPriceId = $uniquePriceIds->first();
-
-                    if ($voucher->price_id && (int) $voucher->price_id !== (int) $cartPriceId) {
-                        throw new BookingConflictException("This voucher can't be used for this package.", [
-                            'voucher_code' => ["This voucher can't be used for this package."],
-                        ], 422);
-                    }
-
-                    $voucherTotalAmount = $this->cartTotalAmount($preparedItems);
-
-                    if ($voucher->balance < $voucherTotalAmount) {
-                        throw new BookingConflictException("This voucher's balance doesn't cover this package.", [
-                            'voucher_code' => ["This voucher's balance doesn't cover this package."],
-                        ], 422);
-                    }
+                    $totalMinutes = array_sum(array_column($preparedItems, 'duration_minutes'));
                 }
 
                 foreach ($preparedItems as $item) {
@@ -791,9 +774,21 @@ class ReservationController extends Controller
                 }
 
                 $createdReservations = collect();
-                $totalAmount = $voucherTotalAmount ?? $this->cartTotalAmount($preparedItems);
+                $allocatedCents = 0;
+                $allocatedMinutes = 0;
 
                 foreach ($preparedItems as $item) {
+                    $voucherFields = [];
+                    if ($voucher) {
+                        $allocatedMinutes += $item['duration_minutes'];
+                        $cumulativeCents = intdiv($totalCents * $allocatedMinutes, $totalMinutes);
+                        $voucherFields = [
+                            'voucher_id' => $voucher->id,
+                            'discount_amount' => ($cumulativeCents - $allocatedCents) / 100,
+                        ];
+                        $allocatedCents = $cumulativeCents;
+                    }
+
                     $reservation = UserReservation::create([
                         'user_name' => $validated['user_name'],
                         'email' => $validated['email'],
@@ -806,8 +801,9 @@ class ReservationController extends Controller
                         'end_time' => $item['end']->format('H:i:s'),
                         'price_id' => $item['price']->id,
                         'package_type' => $this->extractPackageName($item['price']->description),
-                        'status' => 'Pending',
+                        'status' => $voucher ? 'Accepted' : 'Pending',
                         'comment' => $validated['comment'] ?? null,
+                        ...$voucherFields,
                     ]);
 
                     $createdReservations->push($reservation->load('price'));
@@ -815,7 +811,7 @@ class ReservationController extends Controller
 
                 // Redeem only after every reservation in the cart is confirmed successful
                 if ($voucher) {
-                    $voucher->redeem($totalAmount, $validated['email']);
+                    $voucher->redeem($totalCents, $validated['email']);
                 }
 
                 if ($holdToken) {
@@ -829,7 +825,7 @@ class ReservationController extends Controller
 
                 return [
                     'reservations' => $createdReservations,
-                    'total_amount' => $totalAmount,
+                    'total_amount' => $voucher ? 0.0 : $totalAmount,
                 ];
             },
             3
@@ -849,7 +845,7 @@ class ReservationController extends Controller
     }
 
     try {
-        Mail::to(config('services.onlinepay.admin_email', 'Wheelmasterdriving@gmail.com'))
+        Mail::to(config('services.onlinepay.admin_email', 'wheelmaster@outlook.com.au'))
             ->send(new CartReservationsCreated($createdReservations, true, $totalAmount));
     } catch (\Exception $e) {
         Log::error('Failed to send admin cart email: '.$e->getMessage());
@@ -1217,7 +1213,7 @@ public function store(Request $request)
         'package_price' => 'required|numeric',
         'duration_minutes' => 'required|integer',
         'comment' => 'nullable|string',
-        'voucher_code' => 'nullable|string',
+        'voucher_code' => 'nullable|string|max:255',
     ]);
 
     // Convert times to Carbon for easier comparison
@@ -1277,28 +1273,13 @@ public function store(Request $request)
             // ─── Voucher validation (server-side, never trust the earlier /validate call alone) ───
             $voucher = null;
 
+            $totalCents = 0;
             if ($request->filled('voucher_code')) {
-                $voucher = Voucher::where('code', $request->voucher_code)
-                    ->lockForUpdate()
-                    ->first();
-
-                if (! $voucher || ! $voucher->isValid()) {
-                    throw new BookingConflictException('Invalid or expired voucher code.', [
-                        'voucher_code' => ['Invalid or expired voucher code.'],
-                    ], 422);
+                if (! $price->isCartBookableLessonPackage()) {
+                    throw Voucher::bookingError('Use the driving-test booking page for this voucher.');
                 }
-
-                if ($voucher->price_id && (int) $voucher->price_id !== (int) $priceId) {
-                    throw new BookingConflictException("This voucher can't be used for this package.", [
-                        'voucher_code' => ["This voucher can't be used for this package."],
-                    ], 422);
-                }
-
-                if ($voucher->balance < $price->price) {
-                    throw new BookingConflictException("This voucher's balance doesn't cover this package.", [
-                        'voucher_code' => ["This voucher's balance doesn't cover this package."],
-                    ], 422);
-                }
+                $totalCents = Voucher::toCents($price->price);
+                $voucher = Voucher::forBooking($request->voucher_code, $price, $totalCents, lock: true);
             }
 
             $holdToken = $slotHoldService->acquire(
@@ -1321,13 +1302,14 @@ public function store(Request $request)
                 'package_type' => $request->package_type,
                 'package_price' => $request->package_price,
                 'duration_minutes' => $request->duration_minutes,
-                'status' => 'Pending',
+                'status' => $voucher ? 'Accepted' : 'Pending',
                 'comment' => $request->comment,
+                ...($voucher ? ['voucher_id' => $voucher->id, 'discount_amount' => $totalCents / 100] : []),
             ]);
 
             // Redeem the voucher only after the reservation is confirmed successful
             if ($voucher) {
-                $voucher->redeem($price->price, $request->email);
+                $voucher->redeem($totalCents, $request->email);
             }
 
             $slotHoldService->releaseToken($holdToken);
@@ -1356,7 +1338,7 @@ public function store(Request $request)
 
     // Send email to admin
     try {
-        Mail::to(config('services.onlinepay.admin_email', 'Wheelmasterdriving@gmail.com'))
+        Mail::to(config('services.onlinepay.admin_email', 'wheelmaster@outlook.com.au'))
             ->send(new ReservationCreated($reservation, true));
     } catch (\Exception $e) {
         Log::error('Failed to send admin email: '.$e->getMessage());

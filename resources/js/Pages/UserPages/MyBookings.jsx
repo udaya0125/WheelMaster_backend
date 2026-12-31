@@ -62,12 +62,17 @@ export default function MyBookings() {
     },
   };
 
-  const getStatus = (status) =>
-    statusConfig[status] || {
+  const getStatus = ({ status, paid_with_voucher }) => {
+    if (status === "Accepted" && paid_with_voucher) {
+      return { ...statusConfig.Accepted, label: "Confirmed" };
+    }
+
+    return statusConfig[status] || {
       label: status,
       badge: "bg-gray-100 text-gray-700",
       bar: "bg-gray-400",
     };
+  };
 
   const formatDate = (dateStr) => {
     if (!dateStr) return "";
@@ -103,7 +108,7 @@ export default function MyBookings() {
         ) : (
           <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
             {bookings.map((booking) => {
-              const status = getStatus(booking.status);
+              const status = getStatus(booking);
               return (
                 <div
                   key={booking.id}

@@ -49,6 +49,7 @@ class HandleInertiaRequests extends Middleware
         ],
         'payment' => [
             'bookingMode' => config('services.onlinepay.payment_mode'),
+            'voucherPurchaseEnabled' => config('services.onlinepay.voucher_purchase_enabled'),
         ],
     ];
 }

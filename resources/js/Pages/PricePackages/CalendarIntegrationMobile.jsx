@@ -2334,6 +2334,7 @@
 
 
 import React, { useState, useEffect, useCallback, useRef } from "react";
+import { useBookingVoucher } from "./useBookingVoucher";
 import {
     ChevronDown,
     MapPin,
@@ -2659,11 +2660,6 @@ const CalendarIntegrationMobile = ({ price, packageOptions = [] }) => {
     const [checkoutMode, setCheckoutMode] = useState(null);
     const [detailsUnlocked, setDetailsUnlocked] = useState(false);
 
-    const [voucherCode, setVoucherCode] = useState("");
-    const [voucherStatus, setVoucherStatus] = useState(null);
-    const [voucherMessage, setVoucherMessage] = useState("");
-    const [voucherApplied, setVoucherApplied] = useState(null);
-
     const [timeSlots, setTimeSlots] = useState({});
     const [scheduleEnds, setScheduleEnds] = useState({});
     const [availabilityLoading, setAvailabilityLoading] = useState(false);
@@ -2707,6 +2703,9 @@ const CalendarIntegrationMobile = ({ price, packageOptions = [] }) => {
         ? cartPriceIds[0]
         : activePrice?.id;
 
+    const { voucherCode, setVoucherCode, voucherStatus, voucherMessage, voucherApplied,
+        applyVoucher, removeVoucher, handleVoucherError } = useBookingVoucher(voucherEligible ? voucherTargetPriceId : null, isCartCheckout ? lessonCart.items : null);
+
     const isUserCheckout = checkoutMode === "user";
     const savedUser = auth?.user || null;
     const savedProfile = savedUser?.profile || null;
@@ -2728,13 +2727,6 @@ const CalendarIntegrationMobile = ({ price, packageOptions = [] }) => {
     useEffect(() => {
         setActivePrice(price);
     }, [price]);
-
-    useEffect(() => {
-        if (voucherApplied && !voucherEligible) {
-            removeVoucher();
-        }
-        // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [lessonCart.items]);
 
     const handlePackageChange = useCallback((nextPackage) => {
         setActivePrice(nextPackage);
@@ -3451,41 +3443,6 @@ const CalendarIntegrationMobile = ({ price, packageOptions = [] }) => {
         if (errors[name]) setErrors((prev) => ({ ...prev, [name]: "" }));
     };
 
-    const applyVoucher = async () => {
-        if (!voucherCode.trim() || !voucherEligible || !voucherTargetPriceId) return;
-
-        setVoucherStatus("checking");
-        setVoucherMessage("");
-        setVoucherApplied(null);
-
-        try {
-            const res = await axios.post(route("vouchers.validate"), {
-                code: voucherCode.trim(),
-                price_id: voucherTargetPriceId,
-            });
-
-            setVoucherStatus("valid");
-            setVoucherMessage(
-                "Voucher applied — this booking will be confirmed without payment.",
-            );
-            setVoucherApplied({ code: voucherCode.trim() });
-        } catch (err) {
-            setVoucherStatus("invalid");
-            setVoucherMessage(
-                err.response?.data?.message ||
-                    "Invalid or non-matching voucher code.",
-            );
-            setVoucherApplied(null);
-        }
-    };
-
-    const removeVoucher = () => {
-        setVoucherCode("");
-        setVoucherStatus(null);
-        setVoucherMessage("");
-        setVoucherApplied(null);
-    };
-
     const validateSelectedLocations = () => {
         const locationErrors = {};
         [
@@ -3594,6 +3551,7 @@ const CalendarIntegrationMobile = ({ price, packageOptions = [] }) => {
 
     const handleSubmit = async (e) => {
         e.preventDefault();
+        if (voucherStatus === "checking") return;
 
         const newErrors = {};
 
@@ -3776,6 +3734,11 @@ const CalendarIntegrationMobile = ({ price, packageOptions = [] }) => {
             }
         } catch (error) {
             console.error("Booking error:", error);
+            const voucherError = handleVoucherError(error);
+            if (voucherError) {
+                toast.error(voucherError);
+                return;
+            }
             const cartItemErrors = error.response?.data?.errors?.items;
             if (isCartCheckout && cartItemErrors) {
                 await handleCartItemsUnavailable(cartItemErrors);
@@ -4435,7 +4398,7 @@ const CalendarIntegrationMobile = ({ price, packageOptions = [] }) => {
                                     name="pickup_location"
                                     label={
                                         <>
-                                            Pickup Address{" "}
+                                           Full Pickup Address{" "}
                                             <span className="text-red-500">*</span>
                                         </>
                                     }
@@ -4455,7 +4418,7 @@ const CalendarIntegrationMobile = ({ price, packageOptions = [] }) => {
                                     name="dropoff_location"
                                     label={
                                         <>
-                                            Dropoff Address{" "}
+                                          Full Dropoff Address{" "}
                                             <span className="text-red-500">*</span>
                                         </>
                                     }

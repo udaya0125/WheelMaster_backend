@@ -165,6 +165,7 @@ const  EditVoucherForm = ({ editingVoucher, onClose, setReloadTrigger }) => {
     const [form, setForm] = useState({
         buyer_name: editingVoucher.buyer_name || "",
         buyer_email: editingVoucher.buyer_email || "",
+        recipient_name: editingVoucher.recipient_name || "",
         recipient_email: editingVoucher.recipient_email || "",
         message: editingVoucher.message || "",
         status: editingVoucher.status || "active",
@@ -398,6 +399,28 @@ const  EditVoucherForm = ({ editingVoucher, onClose, setReloadTrigger }) => {
 
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                         <div>
+                            <label htmlFor="recipient_name" className={labelClass}>
+                                Recipient Name
+                            </label>
+                            <div className="relative">
+                                <FiUser className={iconClass} size={16} />
+                                <input
+                                    type="text"
+                                    id="recipient_name"
+                                    name="recipient_name"
+                                    value={form.recipient_name}
+                                    onChange={change}
+                                    className={fieldBaseClass("recipient_name")}
+                                    placeholder="Optional"
+                                    maxLength={100}
+                                    disabled={submitting}
+                                />
+                            </div>
+                            {getErrorMessage("recipient_name") && (
+                                <p className={errorClass}>{getErrorMessage("recipient_name")}</p>
+                            )}
+                        </div>
+                        <div>
                             <label
                                 htmlFor="recipient_email"
                                 className={labelClass}
@@ -425,7 +448,9 @@ const  EditVoucherForm = ({ editingVoucher, onClose, setReloadTrigger }) => {
                                 </p>
                             )}
                         </div>
+                    </div>
 
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                         <div>
                             <label htmlFor="status" className={labelClass}>
                                 Status <span className="text-red-500">*</span>

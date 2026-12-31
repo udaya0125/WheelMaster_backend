@@ -1243,6 +1243,7 @@
 
 
 import { Calendar, Clock, Package, X, Tag, Check, XCircle } from "lucide-react";
+import { useBookingVoucher } from "./useBookingVoucher";
 import { usePage } from "@inertiajs/react";
 import React, { useState, useEffect, useRef } from "react";
 import axios from "axios";
@@ -1578,23 +1579,15 @@ const BookingForm = ({
         dropoff_location: null,
     });
 
-    // ─── Gift voucher redemption ───────────────────────────────────────
-    // A voucher can be used for a single-lesson booking, OR for a cart
-    // checkout as long as every item in the cart shares the same price_id
-    // (i.e. it's one lesson bundle split across multiple time slots) —
-    // mixed-package carts can't use a voucher since a voucher is only ever
-    // tied to one price_id.
-    const [voucherCode, setVoucherCode] = useState("");
-    const [voucherStatus, setVoucherStatus] = useState(null); // null | 'checking' | 'valid' | 'invalid'
-    const [voucherMessage, setVoucherMessage] = useState("");
-    const [voucherApplied, setVoucherApplied] = useState(null); // { code } when valid & matching
-
     const cartPriceIds = isCartCheckout
         ? [...new Set(cartItems.map((item) => item.price_id))]
         : [];
     const isSinglePackageCart = isCartCheckout && cartPriceIds.length === 1;
     const voucherEligible = !isCartCheckout || isSinglePackageCart;
     const voucherTargetPriceId = isCartCheckout ? cartPriceIds[0] : priceId;
+
+    const { voucherCode, setVoucherCode, voucherStatus, voucherMessage, voucherApplied,
+        applyVoucher, removeVoucher, handleVoucherError } = useBookingVoucher(voucherEligible ? voucherTargetPriceId : null, isCartCheckout ? cartItems : null);
 
     const isMeetpoint = bookingForm.address === MEETPOINT_AREA;
 
@@ -1633,16 +1626,6 @@ const BookingForm = ({
             document.body.style.width = "auto";
         };
     }, []);
-
-    // If the cart changes into a mixed-package state after a voucher was
-    // applied (e.g. a second, different package gets added), drop it —
-    // it no longer matches a single price_id.
-    useEffect(() => {
-        if (voucherApplied && !voucherEligible) {
-            removeVoucher();
-        }
-        // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [cartItems]);
 
     const parseDuration = (durationString) => {
         if (!durationString) return 60;
@@ -1858,41 +1841,9 @@ const BookingForm = ({
         }
     };
 
-    // ─── Voucher apply handler ───────────────────────────────────────
-    const applyVoucher = async () => {
-        if (!voucherCode.trim() || !voucherEligible || !voucherTargetPriceId) return;
-
-        setVoucherStatus("checking");
-        setVoucherMessage("");
-        setVoucherApplied(null);
-
-        try {
-            const res = await axios.post(route("vouchers.validate"), {
-                code: voucherCode.trim(),
-                price_id: voucherTargetPriceId,
-            });
-
-            setVoucherStatus("valid");
-            setVoucherMessage("Voucher applied — this booking will be confirmed without payment.");
-            setVoucherApplied({ code: voucherCode.trim() });
-        } catch (err) {
-            setVoucherStatus("invalid");
-            setVoucherMessage(
-                err.response?.data?.message || "Invalid or non-matching voucher code.",
-            );
-            setVoucherApplied(null);
-        }
-    };
-
-    const removeVoucher = () => {
-        setVoucherCode("");
-        setVoucherStatus(null);
-        setVoucherMessage("");
-        setVoucherApplied(null);
-    };
-
     const handleSubmit = async (e) => {
         e.preventDefault();
+        if (voucherStatus === "checking") return;
         setLoading(true);
         setErrors({});
 
@@ -2007,6 +1958,11 @@ const BookingForm = ({
                 toast.error("Error confirming booking: " + response.data.message);
             }
         } catch (error) {
+            const voucherError = handleVoucherError(error);
+            if (voucherError) {
+                toast.error(voucherError);
+                return;
+            }
             const cartItemErrors = error.response?.data?.errors?.items;
             if (isCartCheckout && cartItemErrors) {
                 const unavailableIndexes = Object.keys(cartItemErrors).map(
@@ -2404,7 +2360,7 @@ const BookingForm = ({
                         name="pickup_location"
                         label={
                             <>
-                                Pickup Address{" "}
+                               Full Pickup Address{" "}
                                 <span className="text-red-500">*</span>
                             </>
                         }
@@ -2423,7 +2379,7 @@ const BookingForm = ({
                         name="dropoff_location"
                         label={
                             <>
-                                Dropoff Address{" "}
+                               Full Dropoff Address{" "}
                                 <span className="text-red-500">*</span>
                             </>
                         }

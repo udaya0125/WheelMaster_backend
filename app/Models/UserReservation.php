@@ -24,8 +24,13 @@ class UserReservation extends Model
 
 
     // Voucher applied to this reservation, if any
-public function voucher()
-{
-    return $this->belongsTo(Voucher::class);
-}
+    public function voucher()
+    {
+        return $this->belongsTo(Voucher::class);
+    }
+
+    public function isConfirmedVoucherBooking(): bool
+    {
+        return $this->voucher_id !== null && $this->status === 'Accepted';
+    }
 }

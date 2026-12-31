@@ -1,4 +1,4 @@
- <?php
+<?php
 
 use App\Http\Controllers\BlockReservationController;
 use App\Http\Controllers\BlogController;
@@ -331,6 +331,9 @@ Route::get('/', function () {
     Route::get('/ourvoucher', [VoucherController::class, 'index'])->name('ourvoucher.index');
     Route::post('/ourvoucher', [VoucherController::class, 'store'])->name('ourvoucher.store');
     Route::post('/ourvoucher/generate-code', [VoucherController::class, 'generateCode'])->name('ourvoucher.generate-code');
+    Route::get('/ourvoucher/sale-packages', [VoucherController::class, 'salePackages'])->name('ourvoucher.sale-packages.index');
+    Route::patch('/ourvoucher/sale-packages/{price}', [VoucherController::class, 'updateSalePackage'])->name('ourvoucher.sale-packages.update');
+    Route::get('/ourvoucher/{voucher}/download', [VoucherController::class, 'download'])->name('ourvoucher.download');
     Route::put('/ourvoucher/{voucher}', [VoucherController::class, 'update'])->name('ourvoucher.update');
     Route::delete('/ourvoucher/{voucher}', [VoucherController::class, 'destroy'])->name('ourvoucher.destroy');
 
@@ -376,13 +379,25 @@ Route::get('/', function () {
     Route::patch('/user-reservations/{id}/reschedule', [UserReservationController::class, 'reschedule'])->middleware('auth')->name('ourreservations.reschedule');
 
 
-    Route::get('/gift-a-friend', [VoucherController::class, 'create'])->name('vouchers.create');
-    Route::post('/vouchers/validate', [VoucherController::class, 'validateCode'])->name('vouchers.validate');
+    Route::get('/gift-vouchers', [VoucherController::class, 'create'])->name('vouchers.create');
+    Route::permanentRedirect('/gift-a-friend', '/gift-vouchers');
+    Route::post('/vouchers/validate', [VoucherController::class, 'validateCode'])->middleware('throttle:15,1')->name('vouchers.validate');
     Route::post('/vouchers/checkout', [VoucherController::class, 'checkout'])->name('vouchers.checkout');
 
 
     // Route::get('/voucher-crete', function () {
     //     return Inertia::render('Vouchers/Create');
     // });
+
+    Route::get('/mail-preview', function () {
+    $voucher = \App\Models\Voucher::latest()->first() ?? new \App\Models\Voucher([
+        'code'   => 'GIFT-PREVIEW-1234',
+        'amount' => 100,
+    ]);
+
+    $user = \App\Models\User::first();
+
+    return new \App\Mail\GiftVoucherMail($voucher, $user);
+    });
 
 require __DIR__.'/auth.php';

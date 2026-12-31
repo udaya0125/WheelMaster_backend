@@ -1,0 +1,212 @@
+@font-face {
+    font-family: 'Voucher Lato';
+    src: url('/fonts/wheelmaster-voucher/Lato-Regular.ttf') format('truetype');
+    font-weight: 400;
+    font-display: swap;
+}
+
+@font-face {
+    font-family: 'Voucher Lato';
+    src: url('/fonts/wheelmaster-voucher/Lato-Bold.ttf') format('truetype');
+    font-weight: 700;
+    font-display: swap;
+}
+
+.gift-voucher-preview {
+    container-type: inline-size;
+}
+
+.gift-voucher-preview__card {
+    /* Artwork coordinates use a 1536 by 1024 canvas, shared with the emailed card. */
+    --unit: calc(100cqw / 1536);
+    --artwork: url('/images/voucher/artwork.png');
+    --artwork-size: 100cqw calc(1024 * var(--unit));
+    color: #08113e;
+    font-family: 'Voucher Lato', Arial, sans-serif;
+}
+
+.gift-voucher-preview__hero,
+.gift-voucher-preview__footer,
+.gift-voucher-preview__note,
+.gift-voucher-preview__empty-note {
+    position: relative;
+}
+
+.gift-voucher-preview__hero,
+.gift-voucher-preview__footer,
+.gift-voucher-preview__note::before,
+.gift-voucher-preview__note::after {
+    background-image: var(--artwork);
+    background-size: var(--artwork-size);
+    background-repeat: no-repeat;
+}
+
+.gift-voucher-preview__hero {
+    height: calc(666 * var(--unit));
+}
+
+.gift-voucher-preview__logo,
+.gift-voucher-preview__empty-duration,
+.gift-voucher-preview__text,
+.gift-voucher-preview__code,
+.gift-voucher-preview__expiry,
+.gift-voucher-preview__booking {
+    position: absolute;
+    top: calc(var(--top) * var(--unit));
+    left: calc(var(--left) * var(--unit));
+    width: calc(var(--width) * var(--unit));
+}
+
+.gift-voucher-preview__logo {
+    --top: 28;
+    --left: 107;
+    --width: 505;
+}
+
+.gift-voucher-preview__text {
+    display: flex;
+    align-items: center;
+    height: calc(var(--height) * var(--unit));
+    font-size: calc(var(--type-size) * var(--unit));
+    font-weight: 700;
+    line-height: 1.05;
+}
+
+.gift-voucher-preview__text p {
+    width: 100%;
+    overflow-wrap: anywhere;
+}
+
+.gift-voucher-preview__title {
+    --top: 267;
+    --left: 80;
+    --width: 875;
+    --height: 99;
+    --type-size: 98;
+}
+
+.gift-voucher-preview__duration {
+    --top: 373;
+    --left: 158;
+    --width: 188;
+    --height: 52;
+    --type-size: 39;
+    color: #0341dd;
+}
+
+.gift-voucher-preview__empty-duration {
+    --top: 360;
+    --left: 64;
+    --width: 308;
+    height: calc(80 * var(--unit));
+    background: url('/images/voucher/empty-duration.png') 0 0 / 100% 100%;
+}
+
+.gift-voucher-preview__recipient {
+    --top: 437;
+    --left: 78;
+    --width: 824;
+    --height: 129;
+    --type-size: 74;
+    text-align: center;
+}
+
+.gift-voucher-preview__sender {
+    --top: 608;
+    --left: 201;
+    --width: 665;
+    --height: 56;
+    --type-size: 40;
+}
+
+.gift-voucher-preview__note,
+.gift-voucher-preview__empty-note {
+    min-height: calc(150 * var(--unit));
+}
+
+.gift-voucher-preview__empty-note::before {
+    position: absolute;
+    inset: calc(-12 * var(--unit)) 0 0;
+    background: url('/images/voucher/empty-message.png') 0 0 / 100% 100%;
+    content: '';
+}
+
+.gift-voucher-preview__note::before,
+.gift-voucher-preview__note::after,
+.gift-voucher-preview__note-fill {
+    position: absolute;
+    inset-inline: 0;
+    content: '';
+}
+
+.gift-voucher-preview__note::before {
+    top: 0;
+    height: calc(100 * var(--unit));
+    background-position: 0 calc(-666 * var(--unit));
+}
+
+.gift-voucher-preview__note::after {
+    bottom: 0;
+    height: calc(50 * var(--unit));
+    background-position: 0 calc(-766 * var(--unit));
+}
+
+.gift-voucher-preview__note-fill {
+    top: calc(100 * var(--unit));
+    bottom: calc(50 * var(--unit));
+    background: url('/images/voucher/message-fill.png') 0 0 / 100% 1px repeat-y;
+}
+
+.gift-voucher-preview__note-copy {
+    position: relative;
+    z-index: 1;
+    display: -webkit-box;
+    width: calc(801 * var(--unit));
+    margin-left: calc(258 * var(--unit));
+    padding-block: calc(48 * var(--unit)) calc(34 * var(--unit));
+    overflow: hidden;
+    font-size: calc(30 * var(--unit));
+    line-height: calc(34 * var(--unit));
+    overflow-wrap: anywhere;
+    white-space: pre-wrap;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 36;
+}
+
+.gift-voucher-preview__footer {
+    height: calc(208 * var(--unit));
+    background-position: 0 calc(-816 * var(--unit));
+}
+
+.gift-voucher-preview__code,
+.gift-voucher-preview__expiry {
+    --top: 49;
+    color: #f8fbff;
+    font-size: calc(35 * var(--unit));
+    font-weight: 700;
+    line-height: 1.2;
+}
+
+.gift-voucher-preview__code {
+    --left: 238;
+    --width: 362;
+}
+
+.gift-voucher-preview__expiry {
+    --left: 795;
+    --width: 322;
+}
+
+.gift-voucher-preview__booking {
+    --top: 129;
+    --left: 50;
+    --width: 1436;
+    font-size: calc(30 * var(--unit));
+    text-align: center;
+}
+
+.gift-voucher-preview__booking a {
+    color: #0341dd;
+    font-weight: 700;
+    text-decoration: underline;
+}

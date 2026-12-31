@@ -32,17 +32,17 @@
             </tr>
             @endif
             <tr>
-                <td>Sent to</td>
-                <td align="right">{{ $voucher->recipient_email }}</td>
+                <td>Recipient</td>
+                <td align="right">{{ $voucher->recipient_email ?? $voucher->buyer_email }}</td>
             </tr>
             <tr>
                 <td>Expires</td>
-                <td align="right">{{ $voucher->expires_at->format('d M, Y') }}</td>
+                <td align="right">{{ $voucher->expires_at?->format('d M, Y') ?? 'No expiry date' }}</td>
             </tr>
         </table>
 
-        @if($voucher->recipient_email !== $voucher->buyer_email)
-            <p>We've also emailed the voucher code directly to {{ $voucher->recipient_email }}.</p>
+        @if($voucher->recipient_email && strcasecmp($voucher->recipient_email, $voucher->buyer_email) !== 0)
+            <p>The voucher is addressed to {{ $voucher->recipient_email }}. You can share this code with them if they need it.</p>
         @else
             <p>Keep this code safe — you can use it toward your next booking with us.</p>
         @endif

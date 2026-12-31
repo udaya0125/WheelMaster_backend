@@ -86,13 +86,14 @@
     </style>
 </head>
 <body>
+    @php($confirmedByVoucher = $reservation->isConfirmedVoucherBooking())
     <div class="header">
         <h1>{{ $isAdmin ? 'New Reservation Received' : 'Booking Confirmation' }}</h1>
     </div>
 
     <div class="content">
         @if($isAdmin)
-            <p>A new reservation has been submitted and is awaiting your review.</p>
+            <p>{{ $confirmedByVoucher ? 'A new reservation was confirmed with a gift voucher.' : 'A new reservation has been submitted and is awaiting your review.' }}</p>
         @else
             <p>Dear {{ $reservation->user_name }},</p>
             <p>Thank you for choosing <strong>Wheel Master Driving Academy</strong>.</p>
@@ -154,12 +155,12 @@
 
             <div class="info-row">
                 <span class="label">Booking Status:</span>
-                <span class="value"><span class="status-badge">{{ $isAdmin ? $reservation->status : 'Confirmed' }}</span></span>
+                <span class="value"><span class="status-badge">{{ $isAdmin && ! $confirmedByVoucher ? $reservation->status : 'Confirmed' }}</span></span>
             </div>
         </div>
 
         @if($isAdmin)
-            <p>Please review and update the reservation status in your admin panel.</p>
+            <p>{{ $confirmedByVoucher ? 'You can view the reservation and voucher payment details in the admin panel.' : 'Please review and update the reservation status in your admin panel.' }}</p>
         @else
             <div class="notice-box">
                 <h3>Important Information</h3>

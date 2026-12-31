@@ -2,11 +2,13 @@
 
 namespace App\Http\Controllers;
 
+use App\Exceptions\BookingConflictException;
 use App\Exceptions\OnlinePayException;
 use App\Models\PaymentIntent;
 use App\Models\Price;
 use App\Models\Voucher;
 use App\Services\OnlinePayClient;
+use App\Support\GiftVoucherCard;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
@@ -22,10 +24,13 @@ class VoucherController extends Controller
     public function index()
     {
         return response()->json([
-            'vouchers' => Voucher::with('price:id,description,price')
+            'vouchers' => Voucher::with([
+                'price:id,description,price',
+                'reservations:id,voucher_id,reservation_date,status,discount_amount',
+            ])
                 ->latest()
                 ->get(),
-            'packageOptions' => $this->voucherEligiblePackages(),
+            'packageOptions' => $this->manualVoucherPackages(),
         ]);
     }
 
@@ -42,12 +47,17 @@ class VoucherController extends Controller
             'code'            => ['required', 'string', 'size:8', 'regex:/^[A-Z0-9]{8}$/', 'unique:vouchers,code'],
             'buyer_name'      => 'required|string|max:100',
             'buyer_email'     => 'required|email|max:255',
+            'recipient_name'  => 'nullable|string|max:100',
             'recipient_email' => 'nullable|email|max:255',
             'message'         => 'nullable|string',
         ]);
 
         $price = Price::findOrFail($validated['price_id']);
-        $this->ensureVoucherEligiblePackage($price);
+        if (! $this->isManualVoucherPackage($price)) {
+            throw ValidationException::withMessages([
+                'price_id' => 'Choose a package that can be booked with a voucher.',
+            ]);
+        }
 
         $voucher = DB::transaction(function () use ($validated, $price) {
             return Voucher::create([
@@ -58,6 +68,7 @@ class VoucherController extends Controller
                 'status'          => 'active',
                 'buyer_name'      => $validated['buyer_name'],
                 'buyer_email'     => $validated['buyer_email'],
+                'recipient_name'  => $validated['recipient_name'] ?? null,
                 'recipient_email' => $validated['recipient_email'] ?? $validated['buyer_email'],
                 'message'         => $validated['message'] ?? null,
                 'expires_at'      => now()->addYear(),
@@ -77,11 +88,47 @@ class VoucherController extends Controller
         ]);
     }
 
+    public function salePackages()
+    {
+        $packages = Price::query()
+            ->orderBy('category')->orderBy('description')->get()
+            ->filter(fn (Price $price) => $this->voucherSaleBlocker($price) === null)
+            ->values();
+
+        return response()->json([
+            'purchases_enabled' => config('services.onlinepay.voucher_purchase_enabled'),
+            'packages' => $packages->map(fn (Price $price) => [
+                'id' => $price->id,
+                'description' => $price->description,
+                'category' => $price->category,
+                'price' => $price->price,
+                'duration_minutes' => $price->lessonBundleTotalMinutes() ?? $price->durationMinutes(),
+                'enabled' => $price->gift_voucher_enabled,
+            ]),
+        ]);
+    }
+
+    public function updateSalePackage(Request $request, Price $price)
+    {
+        $request->validate(['enabled' => 'required|boolean']);
+        $enabled = $request->boolean('enabled');
+
+        if ($enabled && ($blocker = $this->voucherSaleBlocker($price))) {
+            throw ValidationException::withMessages(['enabled' => $blocker]);
+        }
+
+        $price->gift_voucher_enabled = $enabled;
+        $price->save();
+
+        return response()->json(['enabled' => $price->gift_voucher_enabled]);
+    }
+
     public function update(Request $request, Voucher $voucher)
     {
         $validated = $request->validate([
             'buyer_name'      => 'required|string|max:100',
             'buyer_email'     => 'required|email|max:255',
+            'recipient_name'  => 'nullable|string|max:100',
             'recipient_email' => 'nullable|email|max:255',
             'message'         => 'nullable|string',
             'status'          => 'required|in:active,used,expired,cancelled',
@@ -98,9 +145,34 @@ class VoucherController extends Controller
         ]);
     }
 
+    public function download(Voucher $voucher, GiftVoucherCard $card)
+    {
+        $png = $card->png($card->details($voucher), $voucher->id, forEmail: false);
+        abort_if($png === null, 503, 'Unable to render the voucher image. Please try again.');
+
+        return response($png, 200, [
+            'Content-Type' => 'image/png',
+            'Content-Disposition' => 'attachment; filename="wheelmaster-voucher-'.$voucher->id.'.png"',
+            'Cache-Control' => 'private, no-store',
+        ]);
+    }
+
     public function destroy(Voucher $voucher)
     {
-        $voucher->delete();
+        $deleted = DB::transaction(function () use ($voucher) {
+            $voucher = Voucher::whereKey($voucher->id)->lockForUpdate()->firstOrFail();
+            if ($voucher->payment_intent_id || $voucher->redeemed_at || $voucher->reservations()->exists()) {
+                return false;
+            }
+
+            return $voucher->delete();
+        });
+
+        if (! $deleted) {
+            return response()->json([
+                'message' => 'This voucher has a payment or redemption history. You can change its status in Edit Voucher.',
+            ], 409);
+        }
 
         return response()->json([
             'message' => 'Voucher deleted successfully.',
@@ -109,35 +181,51 @@ class VoucherController extends Controller
 
     public function create()
     {
+        abort_unless(config('services.onlinepay.voucher_purchase_enabled'), 404);
+
+        $packages = Price::where('gift_voucher_enabled', true)
+            ->get(['id', 'description', 'price', 'duration', 'category', 'slug'])
+            ->filter(fn (Price $price) => $this->voucherSaleBlocker($price) === null)
+            ->values();
+
         return Inertia::render('Vouchers/Create', [
-            'packageOptions' => $this->voucherEligiblePackages(),
+            'packageOptions' => $packages->map(fn (Price $price) => [
+                ...$price->toArray(),
+                'duration_minutes' => $price->lessonBundleTotalMinutes() ?? $price->durationMinutes(),
+            ]),
         ]);
     }
 
     public function checkout(Request $request, OnlinePayClient $onlinePay)
     {
-        if (config('services.onlinepay.payment_mode') !== 'onlinepay') {
+        if (! config('services.onlinepay.voucher_purchase_enabled')) {
             return response()->json([
                 'success' => false,
-                'message' => 'Online payments are not enabled.',
+                'message' => 'Online gift voucher purchases are currently unavailable.',
             ], 409);
         }
 
         $validated = $request->validate([
             'buyer_name'      => 'required|string|max:100',
-            'buyer_email'     => 'required|email',
+            'buyer_email'     => 'required|email|max:255',
             'price_id'        => 'required|integer|exists:prices,id',
-            'recipient_email' => 'nullable|email',
-            'message'         => 'nullable|string',
+            'recipient_name'  => 'nullable|string|max:100',
+            'recipient_email' => 'nullable|email|max:255',
+            'message'         => 'nullable|string|max:2000',
         ]);
 
         $price = Price::findOrFail($validated['price_id']);
         $recipientEmail = $validated['recipient_email'] ?? $validated['buyer_email'];
+        if (! $price->gift_voucher_enabled || $this->voucherSaleBlocker($price) !== null) {
+            throw ValidationException::withMessages([
+                'price_id' => 'This package is no longer available to buy as a gift voucher.',
+            ]);
+        }
 
         $intent = PaymentIntent::create([
             'uuid'               => (string) Str::uuid(),
             'status'             => 'pending',
-            'amount_cents'       => (int) round($price->price * 100),
+            'amount_cents'       => Voucher::toCents($price->price),
             'currency'           => config('services.onlinepay.currency', 'AUD'),
             'merchant_reference' => 'VOUCHER-' . Str::upper(Str::random(10)),
             'customer_name'      => $validated['buyer_name'],
@@ -148,6 +236,7 @@ class VoucherController extends Controller
                     'price_id'        => $price->id,
                     'buyer_name'      => $validated['buyer_name'],
                     'buyer_email'     => $validated['buyer_email'],
+                    'recipient_name'  => $validated['recipient_name'] ?? null,
                     'recipient_email' => $recipientEmail,
                     'message'         => $validated['message'] ?? null,
                 ],
@@ -179,78 +268,86 @@ class VoucherController extends Controller
         ], 201);
     }
 
-    // public function validateCode(Request $request)
-    // {
-    //     $request->validate(['code' => 'required|string']);
-
-    //     $voucher = Voucher::where('code', $request->code)->first();
-
-    //     if (! $voucher || ! $voucher->isValid()) {
-    //         return response()->json(['valid' => false, 'message' => 'Invalid or expired voucher code.'], 422);
-    //     }
-
-    //     return response()->json(['valid' => true, 'code' => $voucher->code, 'balance' => $voucher->balance]);
-    // }
-
     public function validateCode(Request $request)
-{
-    $request->validate([
-        'code'     => 'required|string',
-        'price_id' => 'nullable|integer|exists:prices,id',
-    ]);
-
-    $voucher = Voucher::where('code', $request->code)->first();
-
-    if (! $voucher || ! $voucher->isValid()) {
-        return response()->json([
-            'valid'   => false,
-            'message' => 'Invalid or expired voucher code.',
-        ], 422);
-    }
-
-    $priceId = $request->input('price_id');
-
-    // Voucher tied to a specific package must match exactly
-    if ($priceId && $voucher->price_id && (int) $voucher->price_id !== (int) $priceId) {
-        return response()->json([
-            'valid'   => false,
-            'message' => 'This voucher was purchased for a different package and can\'t be used for this booking.',
-        ], 422);
-    }
-
-    $price = $priceId ? \App\Models\Price::find($priceId) : null;
-    $coversFullAmount = $price ? $voucher->balance >= $price->price : null;
-
-    if ($price && ! $coversFullAmount) {
-        return response()->json([
-            'valid'   => false,
-            'message' => 'This voucher\'s remaining balance doesn\'t cover the full price of this package.',
-        ], 422);
-    }
-
-    return response()->json([
-        'valid'    => true,
-        'code'     => $voucher->code,
-        'balance'  => $voucher->balance,
-        'price_id' => $voucher->price_id,
-    ]);
-}
-
-    // Same "bookable package" filter PriceController uses, so vouchers only
-    // ever cover real, purchasable packages — not test-only or malformed entries
-    private function voucherEligiblePackages()
     {
-        return Price::all(['id', 'description', 'price', 'duration', 'category', 'slug'])
-            ->filter(fn ($price) => $price->isCartBookableLessonPackage())
-            ->values();
-    }
+        $validated = $request->validate([
+            'code' => 'required|string|max:255',
+            'price_id' => 'nullable|integer|exists:prices,id',
+            'items' => 'sometimes|array|min:1|max:20',
+            'items.*.price_id' => 'required|integer',
+            'items.*.duration_minutes' => 'nullable|integer|in:60,120',
+        ]);
 
-    private function ensureVoucherEligiblePackage(Price $price): void
-    {
-        if (! $price->isCartBookableLessonPackage()) {
-            throw ValidationException::withMessages([
-                'price_id' => 'Choose a package that can be booked with a voucher.',
-            ]);
+        $price = isset($validated['price_id']) ? Price::findOrFail($validated['price_id']) : null;
+        $items = collect($validated['items'] ?? []);
+        $totalCents = Voucher::toCents($price?->price);
+
+        try {
+            if ($items->isNotEmpty()) {
+                if (! $price || $items->contains(fn ($item) => (int) $item['price_id'] !== $price->id)) {
+                    throw Voucher::bookingError('Choose one lesson or one complete bundle to use a gift voucher.');
+                }
+
+                if ($price->isLessonBundle()) {
+                    $minutes = $items->sum(fn ($item) => $price->lessonBookingDurationMinutes($item['duration_minutes'] ?? null));
+                    if ($minutes !== $price->lessonBundleTotalMinutes()) {
+                        throw Voucher::bookingError('Select every session of the lesson bundle before applying the voucher.');
+                    }
+                } else {
+                    $totalCents *= $items->count();
+                }
+            }
+
+            $voucher = Voucher::forBooking($validated['code'], $price, $totalCents);
+            if ($items->count() > 1 && $voucher->isUnusedPackageVoucher() && ! $price->isLessonBundle()) {
+                throw Voucher::bookingError('This voucher covers one lesson of the selected package.');
+            }
+        } catch (BookingConflictException $exception) {
+            return response()->json(['valid' => false, 'message' => $exception->getMessage()], 422);
         }
+
+        return response()->json([
+            'valid' => true,
+            'code' => $voucher->code,
+            'balance' => $voucher->balance,
+            'price_id' => $voucher->price_id,
+        ]);
+    }
+
+    private function manualVoucherPackages()
+    {
+        return Price::query()->orderBy('category')->orderBy('description')
+            ->get(['id', 'description', 'price', 'duration', 'category', 'slug', 'gift_voucher_enabled'])
+            ->filter(fn (Price $price) => $this->isManualVoucherPackage($price))
+            ->values()
+            ->map(fn (Price $price) => [
+                ...$price->toArray(),
+                'duration_minutes' => $price->lessonBundleTotalMinutes() ?? $price->durationMinutes(),
+            ]);
+    }
+
+    private function isManualVoucherPackage(Price $price): bool
+    {
+        $canIssueManually = ! $price->isTestPackage() && $price->isCartBookableLessonPackage()
+            && Voucher::toCents($price->price) > 0;
+
+        return $canIssueManually || ($price->gift_voucher_enabled && $this->voucherSaleBlocker($price) === null);
+    }
+
+    private function voucherSaleBlocker(Price $price): ?string
+    {
+        if (blank($price->category) || $price->homepage_booking_action !== 'book') {
+            return 'Only packages with Book Now on the homepage can be sold as vouchers.';
+        }
+
+        if (Voucher::toCents($price->price) <= 0) {
+            return 'A positive price is required.';
+        }
+
+        if ($price->category === 'test packages') {
+            return $price->durationMinutes() >= 30 ? null : 'Online test bookings require at least 30 minutes.';
+        }
+
+        return $price->isCartBookableLessonPackage() ? null : 'Online booking is unavailable for this package.';
     }
 }
